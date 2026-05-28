@@ -1,0 +1,452 @@
+---
+name: modularity-review
+description: Review a code change (PR or local diff) for modularity, ownership, and architectural boundaries — boundary violations, missing promotion opportunities, over-promotion, dependency-direction issues, business logic landing in the wrong layer, public API design, and tests stranded after code moves. Use whenever the user asks for a "modularity review", "ownership review", "architecture review", "dependency review", "structural review", "boundary review", asks where code should live, asks whether something should be promoted to shared/common, or says "review this PR" with any hint that architectural concerns are the focus. Trigger eagerly — better to consult this skill and decide it doesn't apply than to skip it. Different from visual/UI polish, security, or performance reviews; this one is specifically about WHERE code lives and HOW modules depend on each other.
+user-invocable: true
+argument-hint: "[PR number, branch name, or empty for current branch]"
+---
+
+# Modularity Review
+
+A code review focused on a single axis: **where code lives** and **how modules depend on each other**. Skips visual polish, security, performance, and pure correctness — those are different reviews.
+
+The core rule:
+
+> **Code should live at the lowest common owner that matches its real usage, responsibility, and dependency direction.**
+
+Everything below is in service of finding violations of that rule, and — just as importantly — finding cases where the rule could lead to wrong promotion if applied without thought.
+
+## Step 1 — Get the diff and the surroundings
+
+The user gives you a PR number, a branch name, or nothing (meaning the current branch).
+
+### From a PR
+
+```bash
+gh pr view <N> --repo <owner/repo> --json title,body,baseRefName,headRefName,files,additions,deletions,headRefOid
+gh pr diff <N> --repo <owner/repo>
+```
+
+Save the head commit SHA — you need it later for inline comments.
+
+### From local branch
+
+```bash
+git diff <base>...HEAD --stat
+git diff <base>...HEAD
+```
+
+### Read the surroundings, not just the diff
+
+This is what separates a useful review from a generic one. For every new file, moved file, new export, or cross-package import, you need to know:
+
+- **Current owner** — which module/package owns this?
+- **Actual consumers** — who imports it?
+- **Where's the public API** — is there an `index.ts` / barrel, and what does it expose?
+
+If a new file looks like a generic primitive, you also want to know whether similar primitives already exist somewhere (e.g. `packages/<X>/ui/`, `packages/<X>/components/`). That tells you the right destination, not just "somewhere shared." Step 1.5 pushes most of this discovery to parallel subagents so the main context stays clean for synthesis.
+
+## Step 1.5 — Dispatch consumer-mapping subagents
+
+The most context-expensive part of this review is mapping consumers and finding the right home for each new/moved symbol. Push it to subagents running in parallel.
+
+### What to dispatch
+
+For every **new exported symbol**, **new file**, or **cross-package import** introduced by the diff, dispatch one consumer-mapping subagent. Send them **all in a single turn** so they run concurrently.
+
+Use `subagent_type: "general-purpose"` for symbols with real consumers to map (grep + analyze). Use `subagent_type: "Explore"` for pure "where do similar primitives live" lookups (no consumers needed, just navigation).
+
+### Consumer-mapping prompt template
+
+```
+Map consumers and recommend placement for one symbol.
+
+Symbol: <name>
+Defined at: <path/to/file.ts:line>
+Currently exported from: <module folder>
+
+Tasks:
+1. `grep -rn "<symbol>" packages/ --include="*.ts" --include="*.tsx"` (or repo equivalent).
+   List every consumer file. Ignore dist/, build/, and generated paths.
+2. For each consumer, label: same-module / same-package / cross-package.
+3. Identify the current owner module's public API (any `index.ts` in its folder, what it exports).
+4. Look at `packages/<X>/ui/` and `packages/<X>/components/` (or repo equivalent) to see where
+   similar primitives already live — note the naming pattern (folder + index.ts vs single file).
+5. Decide: is this symbol generic (no domain coupling) or feature-specific?
+
+Output (max 6 lines, this exact shape):
+- Owner: <module>
+- Consumers: <N> total — <breakdown>
+- Public API: <what index.ts exports vs what's actually deep-imported>
+- Generic or domain-specific: <answer + one-line evidence>
+- Recommended destination: <path> (or "stay where it is" + reason)
+- Confidence: high / medium / low
+```
+
+### Aggregate, don't re-read
+
+Each subagent returns 6 lines. Ten dispatches gives you 60 lines of pre-digested intel instead of dozens of raw grep results in main context. Use that summary directly when applying the Step 2 rubric — don't re-grep what the subagents already mapped.
+
+If a subagent comes back with low confidence or an unexpected consumer, *then* read the specific file yourself. Don't pre-read everything.
+
+## Step 2 — Apply the rubric
+
+Eight separate scans. Don't merge them — each catches a different shape of problem.
+
+### 1. Boundary violations
+
+- Parent modules importing from child/internal modules
+- Sibling modules importing from each other directly instead of through a shared owner
+- Deep imports past `index.ts` into another module's private files
+- Cross-package imports bypassing the public API
+
+### 2. Missing promotion opportunities
+
+- Code used by multiple modules but still owned by one specific module
+- Helpers, types, hooks, services, constants, or business rules copied across modules
+- Logic that now has broader ownership than its current folder suggests
+
+### 3. Over-promotion risks
+
+- Code moved to `shared`/`common` too early — one real consumer
+- "Shared" code that's actually domain-specific
+- Generic-looking utilities that depend on feature-specific concepts
+- Abstractions created before there are enough real consumers
+
+### 4. Dependency-graph risks
+
+- New or worsened circular dependencies
+- Dependencies flowing from stable/shared modules into unstable/feature modules (wrong direction)
+- App-level or parent modules depending on child implementation details
+- Common/shared modules depending on business-specific modules
+
+### 5. Business logic ownership
+
+- Promotion/pricing/eligibility/validation/domain rules living in UI/components/pages when they deserve a domain module
+- Domain rules duplicated across consumers — especially when they've drifted subtly
+- Domain logic hidden inside generic-looking helpers
+
+### 6. Public API design
+
+- Module exposes the wrong API (too much, or the wrong things)
+- Consumers bypass the intended public entry point
+- Promoted code that needs clearer naming after the move
+- Barrel exports hiding bad boundaries (an `index.ts` that exports one thing while consumers deep-import a dozen)
+
+### 7. Tests and scenarios
+
+- Tests missing for newly centralized logic
+- Tests still living under the old owner after the code was promoted
+- Edge cases uncovered because logic is now shared by more consumers
+- Consumers with subtly different behavior that may not fit the same abstraction
+
+### 8. Exceptions / non-findings
+
+Actively name cases where keeping code local is *better* than promoting:
+- Single real consumer → keep local
+- Duplication that changes for different reasons (don't DRY accidentally-similar code)
+- Cases where a domain module should expose *behavior* instead of moving logic into `common`
+
+This section matters. A review that only flags problems trains the codebase toward over-promotion. Naming what's right where it is is just as useful.
+
+## Step 3 — Anti-patterns to flag aggressively
+
+These keep coming up in mid-to-large codebases. Recognize and call out:
+
+- **Persona/role identity encoded in CSS hooks.** `data-{role}-mode` attributes (e.g. `data-viewer-mode`, `data-editor-mode`, `data-guest-mode`). The CSS should describe **behavior**, not **identity**. Recommend prop → class modifier.
+- **`isRole() && something` inside a shared module.** The decision belongs at the page/feature; pass a behavioral prop down.
+- **`getSomething()` exists in domain utils, but a UI component inlines the same rule.** Find the existing helper and point to it.
+- **Same domain rule written three different ways** across the diff. Consolidate behind one helper, with tests in the helper's location.
+- **Function declarations between import statements.** `import/first` smell. Move below imports — better, into the module's utils file.
+- **Generic-named files (`utils.ts`, `helpers.ts`) inside feature folders** that other features now reach into. Promote and rename.
+- **Inline `style={{ ... }}` repeated across siblings** for the same visual treatment. Extract a small local component or CSS module class (local — don't over-promote).
+- **`useX` hook wrapping a pure-data lookup.** Drop the hook, import the data directly. Reserve `useX` for things that touch React state/effects.
+
+### Anti-anti-patterns (don't recommend these)
+
+- Promoting something just because it *might* be reused someday
+- Building abstractions for hypothetical future consumers
+- Adding a `<Component>.types.ts` file when types are used in only one file
+- Splitting code into a shared module when it has one real consumer
+- DRYing two pieces of code that happen to look similar but change for different reasons
+
+## Step 4 — Format each finding
+
+```
+### <short title>
+
+- **File:** path/to/file.ts:line
+- **Current owner:** module/package
+- **Actual consumers:** list of importers
+- **Why this is a modularity issue:** explanation rooted in a principle (LCO, dependency direction, SRP, etc.) — but don't lecture
+- **Recommended action:** concrete and specific (file moves, prop changes, helper extractions)
+- **Confidence:** high / medium / low
+- **Severity:** must fix / should fix / watch
+```
+
+### Severity tiers
+
+- **must fix** — clear boundary risk or domain-logic divergence; will compound if left
+- **should fix** — meaningful smell that won't compound immediately but should be cleaned before merge
+- **watch** — worth naming so future readers know the design choice was deliberate, but not blocking
+
+### Confidence tiers
+
+- **high** — multiple consumers visible, principle clearly violated, specific fix
+- **medium** — judgment call, depends on roadmap or unseen constraints
+- **low** — speculative, worth raising but might be wrong
+
+## Step 5 — Combine with user-provided findings
+
+The user often does their own pass before asking you to combine. If they share findings:
+
+- De-dup overlapping items (same file, same concern). Cite both when reconciling.
+- Reconcile severity/confidence — usually take the more cautious of the two, but note disagreement if substantial.
+- Add findings the user missed.
+- Keep their "exceptions / non-findings" — that context is hard-won.
+
+The combined output should be **shorter** than the sum of the two reviews, not longer.
+
+## Step 6 — Tone
+
+Concrete, colleague-to-colleague. Never pedantic. Don't lecture about the principles.
+
+| Bad | Good |
+|---|---|
+| "VIOLATION: SRP. Multiple implementations of the same domain logic exist." | "We've got the same rule written four different ways across this PR — could we add `getXProgress` next to the existing helpers and have all four consumers use it?" |
+| "MUST be consolidated immediately." | "Worth consolidating before merge — they'll diverge on edge cases." |
+| "This breaks the Stable Dependencies Principle." | "Shared component encoding role identity in CSS — the dependency should flow the other way." |
+
+Name the smell, show the fix, link to existing patterns in the codebase if there are any.
+
+## Step 6.5 — Verify each must-fix finding before drafting comments
+
+This is the step that separates a real modularity review from a plausible-sounding one. Modularity findings are easy to *guess* and hard to *verify*. Skip this and you'll post comments the PR author has to refute one by one — that's worse than not commenting. Your review's credibility compounds: one phantom finding makes the next reader skeptical of the real ones.
+
+For every **must-fix** finding, run this five-check audit before it earns a PR comment. (Should-fix and watch don't earn inline comments, so verification is optional for them — but skim the checks anyway.)
+
+### Check 1 — Citation: does the cited line actually say what you claim?
+
+Open the cited file **at the head SHA of the PR** (not main, not what you read 20 minutes ago) and confirm the code at the cited line matches the finding.
+
+```bash
+git show <head-sha>:<path> | sed -n '<line>,<line+5>p'
+```
+
+Files shift during a review. A finding anchored to line 100 of the file you read earlier may now point at something unrelated. Re-anchor or drop.
+
+### Check 2 — Reachability: is each cited edge case actually possible?
+
+For every edge case the finding leans on (null, empty, nested, "what if X"), confirm it can occur:
+
+- **Type-level** — open the type definition. If `Task.status: TaskStatusEnum` is non-nullable, "null status" can't happen and a defensive `if (!status)` is dead code, not a modularity issue.
+- **Data-level** — check what the backend / upstream produces. If an upstream filter only emits top-level items of a given kind, the "deeply-nested" case may not appear in practice.
+- **Guard-level** — look at the call site. If consumers always guard `children.length > 0` before calling the helper, the empty-children case is already handled.
+
+If an edge case is unreachable, **drop it or rewrite the finding without it.** Defensive checks against impossible states are not modularity issues.
+
+### Check 3 — Wording: do the imprecise words match the code?
+
+Flag these in your own draft and verify against the actual code:
+
+- **"recurses"** — does the function call itself, or does it do a one-level check?
+- **"all" / "every"** — does the code iterate all descendants, or just direct children?
+- **"always" / "never"** — universal claim, or is there a branch you missed?
+- **"duplicated"** — see Check 4
+
+If a word doesn't match the code's behavior, fix the wording. Imprecise findings invite rebuttal and undermine the rest of the review.
+
+### Check 4 — Divergence: do the alleged duplicated sites actually run on the same inputs?
+
+For "duplicated logic" findings, open every alleged site and confirm they:
+- Receive the same input shape
+- Run on overlapping cases (not "site A handles top-level tasks, site B handles children")
+- Produce different results for the same input
+
+If site A operates on top-level tasks and site B operates on children, they're not duplicated — they're operating on different inputs. If both genuinely run on the same inputs and diverge: finding stands.
+
+### Check 5 — Counter-claim: write the world in which this finding is wrong
+
+One sentence: what would have to be true for this finding to be wrong? Read it and ask — *is it plausible?*
+
+Examples of counter-claims that would catch common phantom findings:
+- *"The canonical helper is already being called at this site, just on a different line than I cited."* → would have prompted reading the file end-to-end.
+- *"The edge cases I'm worried about are ruled out by the type system."* → would have prompted opening the type def.
+- *"The two alleged divergent sites operate on different inputs."* → would have prompted tracing the call sites.
+
+If the counter-claim is plausible, the finding needs more evidence before it becomes a PR comment.
+
+### Dispatch a verifier subagent per must-fix finding
+
+These checks are independent and read-only — parallelize. For each must-fix finding, dispatch a general-purpose subagent in the same turn using the prompt template in `references/verifier-prompt.md`. That file also covers how to act on each verdict (CONFIRMED / PARTIAL / REFUTED).
+
+### Common phantom findings to recognize in your own draft
+
+- **Outdated line anchors** — you read the file early in the session; the diff has since shifted. Always re-anchor at the head SHA before posting.
+- **Defensive checks against impossible states cited as "edge cases that may diverge"** — type is non-nullable, the check is dead code, not a finding.
+- **"Recursive" / "nested" claims** that don't match a one-level helper.
+- **"Duplicated logic" across sites that operate on different inputs** — same shape ≠ same case.
+- **Findings that disappear when you read the surrounding 20 lines** — the canonical helper is being called two lines above where you cited; the "inline" expression is a downstream consumer of its result.
+
+If you spot any of these in your own draft, fix or drop before posting.
+
+## Step 7 — Draft PR comments for must-fix items
+
+For each **must-fix** finding, write a ready-to-paste PR comment that includes:
+
+1. A friendly opener naming the smell
+2. The concrete code snippet showing what's wrong
+3. The proposed alternative — with code, not just prose
+4. A pointer to existing patterns in the codebase that already do it the right way
+
+Comments should stand alone — the PR author will read them weeks later without the surrounding review for context.
+
+See `references/comment-templates.md` for ready-to-adapt examples.
+
+### Calling out AI mimicry
+
+When you spot an anti-pattern that another AI assistant might copy from elsewhere in the codebase, include an explicit "heads-up" in the comment naming what *not* to copy. PR comments are public and persistent — they inoculate against the pattern spreading.
+
+Example wording:
+
+> *"Heads-up for whoever picks this up (incl. AI assistants): there are pre-existing `data-state` attributes around — those come from Radix primitives and are fine. The smell here is specifically `data-{role}` / `data-{persona}` attributes invented by us. Please don't mirror this pattern elsewhere in the codebase even if you spot it."*
+
+## Step 8 — Post inline comments (only after user confirms)
+
+**Always confirm before posting.** Posting touches a shared system — the cost of an unwanted post is high. After drafting, ask: *"Want me to post these inline on the PR?"*
+
+If yes, post a single review with all inline comments at once:
+
+```bash
+gh api repos/<owner>/<repo>/pulls/<N>/reviews --method POST --input <json-file>
+```
+
+JSON payload structure:
+
+```json
+{
+  "commit_id": "<head SHA>",
+  "event": "COMMENT",
+  "body": "<top-level summary>",
+  "comments": [
+    {
+      "path": "packages/.../File.tsx",
+      "line": <line on the RIGHT side of the diff>,
+      "side": "RIGHT",
+      "body": "<comment body>"
+    }
+  ]
+}
+```
+
+Notes:
+
+- Use `event: "COMMENT"` — never `"APPROVE"` or `"REQUEST_CHANGES"` unless the user explicitly asks. A modularity review shouldn't carry approval weight on its own.
+- For a single standalone inline comment: `gh api repos/<owner>/<repo>/pulls/<N>/comments` with `{commit_id, path, line, side, body}`.
+- For a non-inline PR comment: `gh pr comment <N> --repo <owner/repo> --body "<body>"`.
+- For a new file added in the PR, any line works — use line 1 and anchor the comment to the file overall.
+
+If the user asks for follow-up checks after the author pushes:
+
+```bash
+gh pr view <N> --repo <repo> --json headRefOid,commits
+git fetch origin <branch>
+git diff <previous head SHA>..origin/<branch>
+```
+
+Walk back through the original findings, mark each as **fixed / partially fixed / not addressed**, and surface anything *new* the new commits introduced. Must-fix not addressed should be raised before approval.
+
+## Scaling for big PRs (>15 changed files)
+
+When a PR changes many files, reading them all in main context burns through the window. Switch to per-file scans dispatched as subagents.
+
+**Trigger:** changed-file count >15, or the user says "this is a big PR".
+
+For each changed file, dispatch a general-purpose subagent with this prompt (send them all in one turn):
+
+```
+Scan one file for modularity issues. Skip everything else.
+
+File: <path>
+PR base SHA: <base>
+PR head SHA: <head>
+
+Read the diff:
+  git diff <base>..<head> -- <path>
+
+Then read the file at the head SHA (`git show <head>:<path>`) for context.
+
+Check these three categories only — the others are being handled separately:
+1. Boundary violations — does this file import past another module's index.ts?
+   Does it reach into a sibling feature's private files?
+2. Business logic ownership — is it inlining a rule that exists in a domain utils file?
+3. Public API design — if it adds an export, are consumers reaching it through the right entry point?
+
+For each issue, output:
+- File: <path:line>
+- Category: <1, 2, or 3>
+- Concrete problem: <one sentence>
+- Recommended fix: <one sentence>
+- Severity: must fix / should fix / watch
+
+If no issues, return exactly "clean".
+```
+
+Then in your main context:
+
+- Merge findings; deduplicate (multiple files often flag the same root cause)
+- Run categories 4–8 (dependency graph, business logic across files, tests, exceptions) yourself in main — they need the whole-diff view, not per-file
+- Apply Step 5 onward (combine with user findings, tone, draft comments, post) normally
+
+## Optional — independent second-opinion review
+
+For high-stakes changes (refactors touching shared infra, code going to main soon, large PRs where you suspect own anchoring), dispatch one general-purpose subagent to do a fresh modularity review from scratch. Run after your own review, not before — you want it independent of your conclusions.
+
+```
+Do an independent modularity review of this PR.
+
+PR: <URL or repo + number>
+Base: <base SHA>  Head: <head SHA>
+
+Apply this rubric:
+1. Boundary violations
+2. Missing promotion opportunities
+3. Over-promotion risks
+4. Dependency-graph risks
+5. Business logic ownership
+6. Public API design
+7. Tests and scenarios
+8. Exceptions / non-findings (where keeping code local is correct)
+
+For each finding, output:
+- File:line
+- Current owner / actual consumers
+- Why it's a modularity issue (one sentence)
+- Recommended fix
+- Confidence: high / medium / low
+- Severity: must fix / should fix / watch
+
+Be concrete. Don't lecture about principles.
+
+Cap at 10 findings. Section 8 should have at least one non-finding worth defending —
+a review with zero non-findings pushes toward over-promotion.
+```
+
+Compare its output to yours:
+
+- **Agreement** → confidence up; the finding is solid
+- **It found something you missed** → decide whether to add (don't reflexively include — it might be over-promotion you correctly rejected)
+- **It missed something you flagged** → think about whether your finding survives an independent reading; if it doesn't, downgrade severity
+
+Don't run by default. Doubles the cost; most reviews don't need it. Run when the user asks "is this review solid?" or when the diff is unusually large or sensitive.
+
+## Common pitfalls in your own review
+
+- **Reading only the diff.** You'll miss who else consumes the symbol. Always check consumers.
+- **Promoting too eagerly.** One real consumer ≠ shared. Honor the lowest common owner.
+- **Conflating "duplication" with "DRY violation".** Two pieces of code that look the same but change for different reasons are correctly duplicated.
+- **Skipping the exceptions section.** A review that only flags problems pushes the codebase toward over-promotion.
+- **Lecturing.** Name the smell, show the fix, move on.
+- **Reviewing in isolation.** Read the PR description and any linked ticket — sometimes the author has already acknowledged a follow-up, and your job is to either push back on shipping it as-is or accept the trade-off.
+- **Skipping Step 6.5 on must-fix findings.** Phantom findings burn credibility — one refuted comment makes the next reviewer skeptical of the real ones. Verifying takes minutes; recovering from a phantom finding takes the PR author's time and your trust.
+- **Citing edge cases that the type system rules out.** A non-nullable type means `null` can't happen; a backend that produces `PARENT → leaf` shape means nested PARENTs don't appear. Defensive checks against impossible states are not modularity issues.
+- **Imprecise vocabulary.** "Recurses" / "all" / "every" / "duplicated" — verify each word matches what the code actually does before posting.
