@@ -15,6 +15,34 @@ The core rule:
 
 Everything below is in service of finding violations of that rule, and — just as importantly — finding cases where the rule could lead to wrong promotion if applied without thought.
 
+## The finding this skill exists to produce
+
+Most modularity observations are forgettable. The one worth getting right — the one this skill is tuned for — is the **ownership mismatch**: code whose *location* claims an owner that its *usage* contradicts. A folder nested under `DealPermissionsTable/` that `DealPermissionsTable` never imports. A helper in `auth/` that only `billing/` calls. The location lies about who owns the code, and every future reader inherits the lie.
+
+Here is the shape, fully evidenced. This is the bar — aim every placement finding at this level of proof:
+
+> **`LenderOutreachStats` is filed under `DealPermissionsTable/`, but that table doesn't own it.**
+>
+> - **File:** `packages/common/components/DealPermissionsTable/LenderOutreachStats/LenderOutreachStats.tsx`
+> - **Owner by location:** `components/DealPermissionsTable/`
+> - **Owner by usage:** `pages/MembersPage/MembersPage.tsx:7,28` — *only* consumer. Verified: `DealPermissionsTable.tsx` has **zero** references to it.
+> - **Why it's a problem:** co-location implies ownership that doesn't exist. It's a standalone card that fetches its own `dealRoom` / `combinedUsers` / `contactLogSummary` and renders *above* the table in MembersPage. A future reader will assume the table renders it.
+> - **The contrast that proves it:** the other new child, `LenderContactLogSidePeek`, *is* correctly owned — `DealPermissionsTable.tsx:24,306` imports and renders it from the row-action column. One of the two new children belongs here; one doesn't.
+> - **Counter-argument, resolved:** it shares `useLenderContactLogSummaryAsync` with the side-peek — but that hook lives in `features/api/hooks/lender-mgmt/`, so the two components don't need to be siblings to share it.
+> - **Recommended action:** move `LenderOutreachStats/` to `pages/MembersPage/`, its real consumer.
+> - **Confidence: high · Severity: should fix**
+
+What makes this land — and what every high-confidence finding needs — is four pieces of evidence, not one assertion. Think of them as a ledger you fill before you write the finding:
+
+1. **Owner by usage, cited.** Every real consumer, with `file:line`. Write "only consumer" when it's sole — that single word *is* the case.
+2. **The negative, verified.** Proof the *alleged* owner doesn't use it ("zero references"). This is the step that separates a finding from a guess, and the one reviewers skip. Run the grep against the head SHA; quote the empty result. Don't write "the table probably doesn't use it" — prove it, because the usual way these findings die is a barrel re-export or an aliased import you didn't check.
+3. **A contrasting sibling, when one exists.** A correctly-placed peer proves you're discriminating, not pattern-matching every nested folder. "X belongs here, Y doesn't" is far harder to wave away than "Y is misplaced."
+4. **The strongest counter-argument, named and resolved.** What's the best reason this code might belong where it is? State it, then defeat it with evidence (or concede the point). A finding that pre-empts its own rebuttal rarely gets one.
+
+Confidence is *earned* by collecting this ledger — see the gate in Step 4. A placement finding missing pieces 1 and 2 isn't high-confidence; it's a question, and belongs lower in the report or not at all. This ledger is also why two runs of this skill on the same diff should agree: confidence tracks evidence, not mood.
+
+The ownership mismatch is the flagship, but the same discipline — cite the usage, verify the negative, find the contrast, resolve the counter-argument — applies to every finding the rubric below turns up.
+
 ## Step 1 — Get the diff and the surroundings
 
 The user gives you a PR number, a branch name, or nothing (meaning the current branch).
@@ -68,14 +96,20 @@ Tasks:
 1. `grep -rn "<symbol>" packages/ --include="*.ts" --include="*.tsx"` (or repo equivalent).
    List every consumer file. Ignore dist/, build/, and generated paths.
 2. For each consumer, label: same-module / same-package / cross-package.
-3. Identify the current owner module's public API (any `index.ts` in its folder, what it exports).
-4. Look at `packages/<X>/ui/` and `packages/<X>/components/` (or repo equivalent) to see where
+3. THE NEGATIVE — does the module that *appears* to own this symbol (the folder it's filed
+   under) actually import it? Grep that owner's own files: `grep -rn "<symbol>" <owner-folder>`.
+   Check both direct imports and any barrel `index.ts` re-export. Report the exact count.
+   "Zero references from the apparent owner" is the single most valuable fact you can return —
+   it's what turns a placement hunch into a high-confidence finding.
+4. Identify the current owner module's public API (any `index.ts` in its folder, what it exports).
+5. Look at `packages/<X>/ui/` and `packages/<X>/components/` (or repo equivalent) to see where
    similar primitives already live — note the naming pattern (folder + index.ts vs single file).
-5. Decide: is this symbol generic (no domain coupling) or feature-specific?
+6. Decide: is this symbol generic (no domain coupling) or feature-specific?
 
-Output (max 6 lines, this exact shape):
-- Owner: <module>
-- Consumers: <N> total — <breakdown>
+Output (max 7 lines, this exact shape):
+- Owner by location: <folder it's filed under>
+- Owner by usage: <real consumers, file:line — say "only consumer" when sole>
+- Apparent owner uses it?: <N references — quote the grep, or "zero">
 - Public API: <what index.ts exports vs what's actually deep-imported>
 - Generic or domain-specific: <answer + one-line evidence>
 - Recommended destination: <path> (or "stay where it is" + reason)
@@ -84,13 +118,15 @@ Output (max 6 lines, this exact shape):
 
 ### Aggregate, don't re-read
 
-Each subagent returns 6 lines. Ten dispatches gives you 60 lines of pre-digested intel instead of dozens of raw grep results in main context. Use that summary directly when applying the Step 2 rubric — don't re-grep what the subagents already mapped.
+Each subagent returns 7 lines. Ten dispatches gives you ~70 lines of pre-digested intel instead of dozens of raw grep results in main context. Use that summary directly when applying the Step 2 rubric — don't re-grep what the subagents already mapped. The "apparent owner uses it?" line is the one to scan first: a "zero" there is a flagship ownership-mismatch finding already half-built.
 
 If a subagent comes back with low confidence or an unexpected consumer, *then* read the specific file yourself. Don't pre-read everything.
 
 ## Step 2 — Apply the rubric
 
-Eight separate scans. Don't merge them — each catches a different shape of problem.
+Eight lenses, not eight quotas. Each catches a different shape of problem — but a lens that turns up nothing on this diff produces *no* finding, and that is the correct result. The goal is the handful of findings you can fully evidence, never one per category. Most of the real value clusters in sections 1, 2, and 5, and the ownership mismatch described above is the recurring star.
+
+A candidate only survives this step if you can see a path to filling its evidence ledger (Step 4): real consumers you can cite, a negative you can verify. If you can't trace the consumers yet, you don't have a finding — you have something to investigate or drop. Don't carry forward observations you can't back.
 
 ### 1. Boundary violations
 
@@ -171,29 +207,42 @@ These keep coming up in mid-to-large codebases. Recognize and call out:
 
 ## Step 4 — Format each finding
 
+Name the mismatch in the title, not the rubric category — "X is filed under Y but Y doesn't own it" beats "Boundary violation." Use the fields that carry evidence; drop the ones that don't apply (a non-placement finding won't have a "contrast", and that's fine).
+
 ```
-### <short title>
+### <short title — name the specific mismatch>
 
 - **File:** path/to/file.ts:line
-- **Current owner:** module/package
-- **Actual consumers:** list of importers
-- **Why this is a modularity issue:** explanation rooted in a principle (LCO, dependency direction, SRP, etc.) — but don't lecture
+- **Owner by location:** the module/folder that appears to own it
+- **Owner by usage:** the real consumers, file:line — write "only consumer" when sole
+- **Negative verified:** the alleged owner has N references — quote the grep result
+- **Why this is a modularity issue:** rooted in a principle (lowest common owner, dependency direction, SRP) — but don't lecture
+- **The contrast that proves it:** a correctly-placed sibling, if one exists (omit if not)
+- **Counter-argument considered:** the strongest reason it might be fine — and why it does/doesn't hold
 - **Recommended action:** concrete and specific (file moves, prop changes, helper extractions)
-- **Confidence:** high / medium / low
+- **Confidence:** high / medium / low — earned from the evidence below, not estimated
 - **Severity:** must fix / should fix / watch
 ```
 
+### Confidence is earned, not estimated
+
+Confidence is a function of how much of the evidence ledger you actually collected — not how strongly you feel about it. This is what makes the review reproducible: the same diff reviewed twice, by you or by a second reviewer, should land on the same confidence, because the evidence either exists or it doesn't.
+
+- **high** — real consumers cited with file:line **and** the negative verified (the alleged owner provably doesn't use it, or the boundary is provably crossed). A concrete fix exists. A contrasting sibling or a resolved counter-argument makes it bulletproof.
+- **medium** — the pattern is clear but one ledger item is still open: consumers mapped but the negative not yet run, or the right fix depends on roadmap you can't see. Report it, but say plainly what's unconfirmed.
+- **low** — you're inferring from the diff without having traced consumers. This is a question, not a finding. It does not earn an inline comment — fold it into a short "worth checking" aside or cut it.
+
 ### Severity tiers
+
+Severity is orthogonal to confidence: confidence is *how sure you are it's true*, severity is *how much it matters*. The flagship example is high-confidence but only should-fix — certainly real, won't compound tomorrow.
 
 - **must fix** — clear boundary risk or domain-logic divergence; will compound if left
 - **should fix** — meaningful smell that won't compound immediately but should be cleaned before merge
 - **watch** — worth naming so future readers know the design choice was deliberate, but not blocking
 
-### Confidence tiers
+### What actually makes it into the report
 
-- **high** — multiple consumers visible, principle clearly violated, specific fix
-- **medium** — judgment call, depends on roadmap or unseen constraints
-- **low** — speculative, worth raising but might be wrong
+Lead with the highest-confidence finding and stop adding once the next one would dilute the strong ones. Three fully-evidenced findings beat three strong plus seven speculative — the speculative ones train the reader to skim past everything, *and* they're exactly what makes two runs of this skill disagree. If a candidate can't clear at least medium confidence, it's not a finding: it's a one-line "worth checking" aside at the bottom, or it's cut. Never pad the list to look thorough; a short, sharp review is the goal, not a long one.
 
 ## Step 5 — Combine with user-provided findings
 
@@ -233,6 +282,14 @@ git show <head-sha>:<path> | sed -n '<line>,<line+5>p'
 ```
 
 Files shift during a review. A finding anchored to line 100 of the file you read earlier may now point at something unrelated. Re-anchor or drop.
+
+**For a placement / ownership finding, the citation that matters most is the negative.** You're claiming the alleged owner doesn't use the symbol — prove it, don't assert it:
+
+```bash
+git show <head-sha>:<alleged-owner-file> | grep -n "<Symbol>"   # expect: nothing
+```
+
+Paste that nothing. An unverified negative is the single most common way these findings turn out wrong: the parent imports the symbol through a barrel `index.ts`, or under an aliased name, or in a sibling file you didn't check — and the whole finding collapses. Verify before you write "zero references." If the grep *does* return a hit, the finding is dead; drop it.
 
 ### Check 2 — Reachability: is each cited edge case actually possible?
 
@@ -442,6 +499,9 @@ Don't run by default. Doubles the cost; most reviews don't need it. Run when the
 ## Common pitfalls in your own review
 
 - **Reading only the diff.** You'll miss who else consumes the symbol. Always check consumers.
+- **Padding the report.** Seven speculative findings drown the two real ones and make the next run disagree with this one. Report what you can evidence; cut or demote the rest.
+- **Treating confidence as a feeling.** "High" means the ledger is filled — consumers cited, negative verified — not that you're sure. If you can't point to the evidence, it isn't high.
+- **Asserting the negative instead of verifying it.** "The table doesn't use it" is a claim until you've grepped the table at the head SHA and pasted the empty result. Barrel re-exports and aliased imports hide usage.
 - **Promoting too eagerly.** One real consumer ≠ shared. Honor the lowest common owner.
 - **Conflating "duplication" with "DRY violation".** Two pieces of code that look the same but change for different reasons are correctly duplicated.
 - **Skipping the exceptions section.** A review that only flags problems pushes the codebase toward over-promotion.

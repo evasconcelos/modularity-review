@@ -87,9 +87,12 @@ The narrowness is the point. A review that tries to cover everything ends up cov
 
 A few things the skill leans on hard:
 
+- **The ownership mismatch is the flagship.** The finding worth getting right is code whose *location* claims an owner its *usage* contradicts — a folder under `Foo/` that `Foo` never imports. Everything is tuned to produce that finding, fully evidenced, every time.
+- **Confidence is earned, not estimated.** A finding is "high confidence" only when its evidence ledger is filled: real consumers cited with `file:line`, *and* the negative verified (proof the alleged owner doesn't use it), with a contrasting sibling and a resolved counter-argument where they exist. Same diff, same evidence, same verdict — that's what keeps two runs from disagreeing.
+- **Verify the negative.** "The parent doesn't use it" is a claim until you grep the parent at the head SHA and paste the empty result. Barrel re-exports and aliased imports are where unverified negatives go to die.
 - **Read the surroundings, not just the diff.** A new file's home depends on who imports it, not what it looks like.
+- **Signal over volume.** Three fully-evidenced findings beat three strong plus seven speculative. The marginal ones train the reader to skim and make re-runs diverge, so they get cut or demoted to a one-line aside.
 - **Name what's right, not just what's wrong.** A review that only flags problems pushes the codebase toward over-promotion. The "exceptions / non-findings" section is required.
-- **Verify before posting.** Modularity findings are easy to guess and hard to prove. Every must-fix gets an independent verifier subagent run before it becomes a comment.
 - **Concrete, colleague-to-colleague tone.** Name the smell, show the fix, link to existing patterns in the codebase. Don't lecture about principles.
 
 ## License
