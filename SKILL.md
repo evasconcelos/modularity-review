@@ -75,13 +75,13 @@ If a new file looks like a generic primitive, you also want to know whether simi
 
 ## Step 1.5 — Dispatch consumer-mapping subagents
 
-The most context-expensive part of this review is mapping consumers and finding the right home for each new/moved symbol. Push it to subagents running in parallel.
+The most context-expensive part of this review is mapping consumers and finding the right home for each new/moved symbol. Push it to subagents running in parallel. (If your harness has no subagent/task tool, run the same prompts yourself inline, one symbol at a time — the 7-line output shape below keeps it cheap either way.)
 
 ### What to dispatch
 
 For every **new exported symbol**, **new file**, or **cross-package import** introduced by the diff, dispatch one consumer-mapping subagent. Send them **all in a single turn** so they run concurrently.
 
-Use `subagent_type: "general-purpose"` for symbols with real consumers to map (grep + analyze). Use `subagent_type: "Explore"` for pure "where do similar primitives live" lookups (no consumers needed, just navigation).
+Use whatever subagent/task mechanism your harness provides. In Claude Code specifically: `subagent_type: "general-purpose"` for symbols with real consumers to map (grep + analyze), `subagent_type: "Explore"` for pure "where do similar primitives live" lookups (no consumers needed, just navigation).
 
 ### Consumer-mapping prompt template
 
@@ -380,7 +380,7 @@ If the counter-claim is plausible, the finding needs more evidence before it bec
 
 ### Dispatch a verifier subagent per must-fix finding
 
-These checks are independent and read-only — parallelize. For each must-fix finding, dispatch a general-purpose subagent in the same turn using the prompt template in `references/verifier-prompt.md`. That file also covers how to act on each verdict (CONFIRMED / PARTIAL / REFUTED).
+These checks are independent and read-only — parallelize. For each must-fix finding, dispatch a subagent in the same turn using the prompt template in `references/verifier-prompt.md`. That file also covers how to act on each verdict (CONFIRMED / PARTIAL / REFUTED). No subagent support in your harness? Run the checks from that template yourself, one finding at a time, *before* drafting any comment — the verification is the point, the parallelism is just speed.
 
 ### Common phantom findings to recognize in your own draft
 
@@ -464,7 +464,7 @@ When a PR changes many files, reading them all in main context burns through the
 
 **Trigger:** changed-file count >15, or the user says "this is a big PR".
 
-For each changed file, dispatch a general-purpose subagent with this prompt (send them all in one turn):
+For each changed file, dispatch a subagent with this prompt (send them all in one turn). Without subagent support, work through the files yourself in batches with the same checklist, keeping only each file's findings — not its contents — in context:
 
 ```
 Scan one file for modularity issues. Skip everything else.
@@ -508,7 +508,7 @@ Then in your main context:
 
 ## Optional — independent second-opinion review
 
-For high-stakes changes (refactors touching shared infra, code going to main soon, large PRs where you suspect own anchoring), dispatch one general-purpose subagent to do a fresh modularity review from scratch. Run after your own review, not before — you want it independent of your conclusions.
+For high-stakes changes (refactors touching shared infra, code going to main soon, large PRs where you suspect own anchoring), dispatch one subagent to do a fresh modularity review from scratch — or, without subagent support, a second agent session with a clean context. Run after your own review, not before — you want it independent of your conclusions.
 
 ```
 Do an independent modularity review of this PR.

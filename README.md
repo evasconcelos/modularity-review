@@ -1,6 +1,6 @@
 # modularity-review
 
-A [Claude Code](https://claude.com/claude-code) skill that runs an architecture-focused review on a pull request or local diff. It looks at one axis only: **where code lives** and **how modules depend on each other** — boundary violations, missing promotion opportunities, over-promotion, dependency direction, business logic landing in the wrong layer, public API design, and tests stranded after code moves. It also checks the four classic design smells — rigidity, fragility, immobility, and viscosity — translated into evidence you can point at in a diff. Pure Markdown, no dependencies beyond `git` and the `gh` CLI.
+An [Agent Skills](https://agentskills.io)-format skill — built for [Claude Code](https://claude.com/claude-code), works with any compatible agent (Codex CLI, Cursor, Gemini CLI, Copilot, …) — that runs an architecture-focused review on a pull request or local diff. It looks at one axis only: **where code lives** and **how modules depend on each other** — boundary violations, missing promotion opportunities, over-promotion, dependency direction, business logic landing in the wrong layer, public API design, and tests stranded after code moves. It also checks the four classic design smells — rigidity, fragility, immobility, and viscosity — translated into evidence you can point at in a diff. Pure Markdown, no dependencies beyond `git` and the `gh` CLI.
 
 The core rule it enforces:
 
@@ -29,9 +29,17 @@ The verification step is the part most modularity reviews skip. It exists becaus
 
 ## Install
 
-The skill lives in `~/.claude/skills/modularity-review/`. Pick whichever of these fits your setup:
+The skill follows the open [Agent Skills](https://agentskills.io) format (`SKILL.md` + `references/`), so it works with any compatible tool — Claude Code, Codex CLI, Cursor, Gemini CLI, Copilot, and others. Pick whichever of these fits your setup:
 
-**Drop the folder in directly.** Download or copy the repo contents into `~/.claude/skills/modularity-review/` — that's it.
+**Via the skills CLI** (works across tools, easiest):
+
+```bash
+npx skills add evasconcelos/modularity-review
+```
+
+**Commit it into a project** for the whole team: copy the repo contents into `.agents/skills/modularity-review/` (the cross-tool convention) or `.claude/skills/modularity-review/` (Claude Code).
+
+**Drop the folder in directly.** Download or copy the repo contents into `~/.claude/skills/modularity-review/` (or your tool's skills directory) — that's it.
 
 **Clone straight into the skills directory.**
 
@@ -58,7 +66,9 @@ Inside Claude Code:
 /modularity-review feature-x     # review a specific branch
 ```
 
-Claude will also trigger the skill automatically when you ask for a "modularity review", "ownership review", "architecture review", "boundary review", or when reviewing a PR with architectural concerns in scope.
+Claude will also trigger the skill automatically when you ask for a "modularity review", "ownership review", "architecture review", "boundary review", or when reviewing a PR with architectural concerns in scope. Other tools invoke it by name per their own convention (e.g. `$modularity-review` in Codex CLI, or just asking for a modularity review).
+
+The skill parallelizes consumer-mapping and finding-verification via subagents where the harness supports them (Claude Code's task tool); on tools without subagents it degrades gracefully — the same prompts run inline, sequentially.
 
 ## What's in the repo
 

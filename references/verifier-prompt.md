@@ -1,6 +1,6 @@
 # Verifier Subagent Prompt
 
-Use this prompt to dispatch a general-purpose subagent that verifies one must-fix finding. Dispatch one per finding; send them all in the same turn so they run in parallel.
+Use this prompt to dispatch a subagent that verifies one must-fix finding. Dispatch one per finding; send them all in the same turn so they run in parallel. If your harness has no subagent/task tool, run the checks below yourself, one finding at a time — sequential verification is fine; skipped verification is not.
 
 ```
 Verify one modularity-review finding before it becomes a PR comment.
