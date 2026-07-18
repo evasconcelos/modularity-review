@@ -11,7 +11,7 @@ Finding (verbatim):
 PR head SHA: <sha>
 Repo path: <path on disk>
 
-Run these six checks in order:
+Run these seven checks in order:
 
 1. CITATION — Open the cited file at the head SHA (`git show <sha>:<path>`). Confirm the
    code at the cited line matches what the finding claims. If the file shifted, find the
@@ -38,7 +38,20 @@ Run these six checks in order:
    different inputs (top-level vs. children, viewer-only vs. editor-only), the alleged
    divergence is scoped difference, not duplication.
 
-6. COUNTER-CLAIM — In one sentence, describe the world in which this finding is wrong.
+6. SMELL EVIDENCE GATE (only for rigidity / fragility / immobility / viscosity findings) —
+   each of these has one piece of evidence without which the finding is a lecture:
+   - Rigidity: does the claimed list of edit sites actually exist? Open each cited
+     ladder/edit site at the head SHA and confirm it switches on the same tag.
+   - Fragility: does the named victim consumer actually rely on the old behavior?
+     Open it and confirm. "Has many consumers" alone is not evidence.
+   - Immobility: do the claimed entanglement imports exist in the file, and are they
+     genuinely needed to reach the logic's inputs (not just incidental)?
+   - Viscosity: does the cited clean mechanism actually exist at the cited file:line,
+     and would it have served this case? If the clean path doesn't exist, REFUTED as
+     a PR finding (it may survive as a team-level note).
+   (Skip this check for other finding types.)
+
+7. COUNTER-CLAIM — In one sentence, describe the world in which this finding is wrong.
    Then check whether that world is plausible given the evidence you've gathered.
 
 Output (this exact shape):
@@ -48,6 +61,7 @@ Output (this exact shape):
 - Reachability check: <pass/fail + 1-line evidence per edge case>
 - Wording check: <pass/fail + suggested corrections>
 - Divergence check: <pass/fail + evidence, or "n/a">
+- Smell evidence gate: <pass/fail + evidence, or "n/a">
 - Counter-claim plausibility: <implausible / plausible — needs more evidence>
 - Recommended action: keep / rewrite / drop
 

@@ -1,6 +1,6 @@
 ---
 name: modularity-review
-description: Review a code change (PR or local diff) for modularity, ownership, and architectural boundaries — boundary violations, missing promotion opportunities, over-promotion, dependency-direction issues, business logic landing in the wrong layer, public API design, and tests stranded after code moves. Use whenever the user asks for a "modularity review", "ownership review", "architecture review", "dependency review", "structural review", "boundary review", asks where code should live, asks whether something should be promoted to shared/common, or says "review this PR" with any hint that architectural concerns are the focus. Trigger eagerly — better to consult this skill and decide it doesn't apply than to skip it. Different from visual/UI polish, security, or performance reviews; this one is specifically about WHERE code lives and HOW modules depend on each other.
+description: Review a code change (PR or local diff) for modularity, ownership, and architectural boundaries — boundary violations, missing promotion opportunities, over-promotion, dependency-direction issues, business logic landing in the wrong layer, public API design, and tests stranded after code moves. Use whenever the user asks for a "modularity review", "ownership review", "architecture review", "dependency review", "structural review", "boundary review", asks where code should live, asks whether something should be promoted to shared/common, or says "review this PR" with any hint that architectural concerns are the focus. Also covers the four classic design smells — rigidity (one change cascades across modules), fragility (breaks in unrelated places), immobility (logic welded to framework/IO/UI), and viscosity (the diff took the hack path around an existing clean mechanism) — so trigger too on "design smells", "rigidity review", "coupling review", "this code is hard to change", or "why did this small change touch so many files". Trigger eagerly — better to consult this skill and decide it doesn't apply than to skip it. Different from visual/UI polish, security, or performance reviews; this one is specifically about WHERE code lives and HOW modules depend on each other.
 user-invocable: true
 argument-hint: "[PR number, branch name, or empty for current branch]"
 ---
@@ -124,7 +124,7 @@ If a subagent comes back with low confidence or an unexpected consumer, *then* r
 
 ## Step 2 — Apply the rubric
 
-Eight lenses, not eight quotas. Each catches a different shape of problem — but a lens that turns up nothing on this diff produces *no* finding, and that is the correct result. The goal is the handful of findings you can fully evidence, never one per category. Most of the real value clusters in sections 1, 2, and 5, and the ownership mismatch described above is the recurring star.
+Twelve lenses, not twelve quotas. Each catches a different shape of problem — but a lens that turns up nothing on this diff produces *no* finding, and that is the correct result. The goal is the handful of findings you can fully evidence, never one per category. Most of the real value clusters in sections 1, 2, and 5, and the ownership mismatch described above is the recurring star. Lenses 8–11 catch the shapes the placement lenses miss — how the code *resists change* rather than where it lives.
 
 A candidate only survives this step if you can see a path to filling its evidence ledger (Step 4): real consumers you can cite, a negative you can verify. If you can't trace the consumers yet, you don't have a finding — you have something to investigate or drop. Don't carry forward observations you can't back.
 
@@ -175,12 +175,53 @@ A candidate only survives this step if you can see a path to filling its evidenc
 - Edge cases uncovered because logic is now shared by more consumers
 - Consumers with subtly different behavior that may not fit the same abstraction
 
-### 8. Exceptions / non-findings
+### Lenses 8–11: the four classic design smells
+
+Rigidity, fragility, immobility, viscosity — Robert Martin's taxonomy of how a codebase *feels* to change. They're system-level symptoms, which makes them the easiest lenses to speculate with. So the bar is the same as everywhere else: the evidence must be visible in **this diff** plus consumers you actually traced. "This could become rigid someday" is not a finding.
+
+### 8. Rigidity — one intent, many edits
+
+A single logical change forced edits across many modules. The diff itself is usually the evidence:
+
+- The PR's stated intent is one thing ("add carrier X", "support a new status") but the diff had to touch the same tag/enum/ladder in N separate modules. Count the edit sites and list them — that list *is* the finding.
+- The diff **adds** a new switch/if-else ladder keyed on a type tag that already has ladders elsewhere. The next variant will need edits in every ladder — cite each existing one with file:line.
+- Evidence ledger for a rigidity finding: (a) the single intent, in the author's own words from the PR description; (b) every edit site that intent forced, file:line; (c) the extension point that would have absorbed the change — an existing one the diff bypassed, or a concrete proposal (registry, strategy, lookup map). "Consider using design patterns" is a lecture, not a fix.
+
+### 9. Fragility — breaks far from the change
+
+Changing X alters behavior for consumers of X the author never looked at:
+
+- The diff edits a widely-imported shared surface — a default config value, a shared constant, a singleton, a base class, a util's return shape. Enumerate its consumers (the Step 1.5 subagents do this) and name at least one that relies on the old behavior, file:line. **No named victim consumer → it's a watch, not a finding.**
+- New writes to shared mutable state: module-level `let`, a config object mutated at runtime, a cache keyed too broadly.
+- A shared type widened or narrowed (optional made required, string union extended) where existing consumers exhaustively switch over it.
+
+### 10. Immobility — logic welded to its environment
+
+Business logic that couldn't be lifted out even if someone wanted to, because it's entangled with framework, IO, or UI:
+
+- A new domain rule (validation, pricing, eligibility, a real computation) written inside a component/page, reading its inputs from framework state instead of taking parameters.
+- A pure algorithm importing the HTTP client, the DB layer, the router, or a component library just to reach its inputs.
+- The portable test: **could this function move to a plain module with zero import changes?** If not, name each entanglement import — those imports are the finding.
+- Overlaps lens 5 deliberately. Lens 5 asks "which layer owns this rule"; this lens asks "could the rule physically leave". A rule can sit in the right layer and still be immobile — e.g. it fetches its own data mid-computation.
+
+### 11. Viscosity — the diff took the hack path
+
+The clean mechanism existed and the diff went around it:
+
+- New data stuffed into a catch-all field (`metadata`, `extras`, `observations`, a JSON blob) instead of a real field/column — while the proper migration/entity/DTO pattern is visibly used elsewhere. Cite the clean example.
+- The diff bypasses an established layering step: writes the store directly instead of dispatching the action, skips the mapper, hand-rolls what the codegen produces.
+- Copy-paste of an existing block with one line changed, where the original was one parameter away from serving both.
+- What makes viscosity a finding and not a lecture: **the clean mechanism must already exist and be citable at file:line.** If the clean path doesn't exist yet, that's a codebase problem, not a PR finding — at most a watch naming it.
+- If the same shortcut shows up in the surrounding code from earlier PRs, say so. Recurring viscosity means the clean path is too expensive to follow — that's a note for the team about the environment, not blame on this author.
+
+### 12. Exceptions / non-findings
 
 Actively name cases where keeping code local is *better* than promoting:
 - Single real consumer → keep local
 - Duplication that changes for different reasons (don't DRY accidentally-similar code)
 - Cases where a domain module should expose *behavior* instead of moving logic into `common`
+- A two-arm switch with no second ladder anywhere → don't strategy-pattern it preemptively; rigidity needs a demonstrated cascade
+- A shortcut taken deliberately, flagged with a TODO and a ticket → the author already made the trade-off visible
 
 This section matters. A review that only flags problems trains the codebase toward over-promotion. Naming what's right where it is is just as useful.
 
@@ -196,6 +237,8 @@ These keep coming up in mid-to-large codebases. Recognize and call out:
 - **Generic-named files (`utils.ts`, `helpers.ts`) inside feature folders** that other features now reach into. Promote and rename.
 - **Inline `style={{ ... }}` repeated across siblings** for the same visual treatment. Extract a small local component or CSS module class (local — don't over-promote).
 - **`useX` hook wrapping a pure-data lookup.** Drop the hook, import the data directly. Reserve `useX` for things that touch React state/effects.
+- **New switch/if-ladder on a type tag that already has ladders elsewhere.** Every future variant now needs edits in all of them. Point at the existing ladders and propose the lookup map/registry that absorbs the next one.
+- **Data smuggled into a catch-all field** (`metadata`, `extras`, a JSON blob) when the codebase has a visible proper-field pattern. Stringly-typed data is invisible to types and unqueryable — cite the sibling that did it right.
 
 ### Anti-anti-patterns (don't recommend these)
 
@@ -204,10 +247,13 @@ These keep coming up in mid-to-large codebases. Recognize and call out:
 - Adding a `<Component>.types.ts` file when types are used in only one file
 - Splitting code into a shared module when it has one real consumer
 - DRYing two pieces of code that happen to look similar but change for different reasons
+- Recommending a strategy pattern or registry for a two-case switch that has never cascaded
+- Calling a shared-surface edit "fragile" without naming a specific consumer that breaks
+- Demanding infrastructure work (faster builds, codegen, new tooling) as the fix in a PR review — viscosity in the *environment* is a team note, not a blocking comment
 
 ## Step 4 — Format each finding
 
-Name the mismatch in the title, not the rubric category — "X is filed under Y but Y doesn't own it" beats "Boundary violation." Use the fields that carry evidence; drop the ones that don't apply (a non-placement finding won't have a "contrast", and that's fine).
+Name the mismatch in the title, not the rubric category — "X is filed under Y but Y doesn't own it" beats "Boundary violation." Use the fields that carry evidence; drop the ones that don't apply (a non-placement finding won't have a "contrast", and that's fine). For design-smell findings (lenses 8–11), the owner fields give way to that smell's gate evidence: the edit-site list for rigidity, the victim consumer for fragility, the entanglement imports for immobility, the bypassed clean mechanism for viscosity.
 
 ```
 ### <short title — name the specific mismatch>
@@ -432,15 +478,21 @@ Read the diff:
 
 Then read the file at the head SHA (`git show <head>:<path>`) for context.
 
-Check these three categories only — the others are being handled separately:
+Check these five categories only — the others are being handled separately:
 1. Boundary violations — does this file import past another module's index.ts?
    Does it reach into a sibling feature's private files?
 2. Business logic ownership — is it inlining a rule that exists in a domain utils file?
 3. Public API design — if it adds an export, are consumers reaching it through the right entry point?
+4. Immobility — does new business logic in this file read framework state, call IO, or
+   import UI just to reach its inputs? Test: could the function move to a plain module
+   with zero import changes? If not, list the entanglement imports.
+5. Viscosity — does this file stuff new data into a catch-all field (metadata/extras/JSON blob)
+   or bypass an established layer (skip the mapper, write the store directly)? Only report it
+   if you can cite the clean mechanism it bypassed, file:line.
 
 For each issue, output:
 - File: <path:line>
-- Category: <1, 2, or 3>
+- Category: <1–5>
 - Concrete problem: <one sentence>
 - Recommended fix: <one sentence>
 - Severity: must fix / should fix / watch
@@ -451,7 +503,7 @@ If no issues, return exactly "clean".
 Then in your main context:
 
 - Merge findings; deduplicate (multiple files often flag the same root cause)
-- Run categories 4–8 (dependency graph, business logic across files, tests, exceptions) yourself in main — they need the whole-diff view, not per-file
+- Run the whole-diff lenses yourself in main — dependency graph (4), cross-file business logic (5), tests (7), rigidity (8), fragility (9), and exceptions (12). Rigidity and fragility especially can't be seen per-file: the cascade count and the victim consumers only appear when you look across the whole diff.
 - Apply Step 5 onward (combine with user findings, tone, draft comments, post) normally
 
 ## Optional — independent second-opinion review
@@ -472,7 +524,11 @@ Apply this rubric:
 5. Business logic ownership
 6. Public API design
 7. Tests and scenarios
-8. Exceptions / non-findings (where keeping code local is correct)
+8. Rigidity — one logical change forced edits across many modules (list the edit sites)
+9. Fragility — a shared surface changed with a named consumer that breaks (no victim, no finding)
+10. Immobility — new business logic entangled with framework/IO/UI (list the entanglement imports)
+11. Viscosity — the diff bypassed an existing clean mechanism (cite the mechanism, file:line)
+12. Exceptions / non-findings (where keeping code local is correct)
 
 For each finding, output:
 - File:line
@@ -484,7 +540,7 @@ For each finding, output:
 
 Be concrete. Don't lecture about principles.
 
-Cap at 10 findings. Section 8 should have at least one non-finding worth defending —
+Cap at 10 findings. Section 12 should have at least one non-finding worth defending —
 a review with zero non-findings pushes toward over-promotion.
 ```
 

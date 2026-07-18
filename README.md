@@ -1,6 +1,6 @@
 # modularity-review
 
-A [Claude Code](https://claude.com/claude-code) skill that runs an architecture-focused review on a pull request or local diff. It looks at one axis only: **where code lives** and **how modules depend on each other** — boundary violations, missing promotion opportunities, over-promotion, dependency direction, business logic landing in the wrong layer, public API design, and tests stranded after code moves. Pure Markdown, no dependencies beyond `git` and the `gh` CLI.
+A [Claude Code](https://claude.com/claude-code) skill that runs an architecture-focused review on a pull request or local diff. It looks at one axis only: **where code lives** and **how modules depend on each other** — boundary violations, missing promotion opportunities, over-promotion, dependency direction, business logic landing in the wrong layer, public API design, and tests stranded after code moves. It also checks the four classic design smells — rigidity, fragility, immobility, and viscosity — translated into evidence you can point at in a diff. Pure Markdown, no dependencies beyond `git` and the `gh` CLI.
 
 The core rule it enforces:
 
@@ -20,7 +20,7 @@ It's deliberately *not* a substitute for a general code review — see "What it 
 
 1. Pulls the diff and reads the surroundings — current owner, actual consumers, public API of each touched module.
 2. Dispatches parallel subagents to map consumers and find the right home for each new or moved symbol.
-3. Runs an 8-section rubric — boundary violations, missing promotions, over-promotion risk, dependency direction, business-logic ownership, public API design, tests, and an explicit "exceptions / non-findings" pass that argues for keeping code local.
+3. Runs a 12-section rubric — boundary violations, missing promotions, over-promotion risk, dependency direction, business-logic ownership, public API design, tests, the four design smells (rigidity, fragility, immobility, viscosity), and an explicit "exceptions / non-findings" pass that argues for keeping code local.
 4. For big diffs (>15 files), fans out per-file scans as subagents to keep main context clean.
 5. Verifies every must-fix finding with an independent subagent before it earns a PR comment (citation, reachability, wording, divergence, counter-claim).
 6. Drafts ready-to-paste inline comments, then asks before posting.
@@ -65,7 +65,7 @@ Claude will also trigger the skill automatically when you ask for a "modularity 
 ```
 SKILL.md                          # the skill definition Claude Code loads
 references/
-  comment-templates.md            # ready-to-adapt PR comments for the 6 most common findings
+  comment-templates.md            # ready-to-adapt PR comments for the 10 most common findings
   verifier-prompt.md              # prompt for the must-fix verification subagent
 ```
 
@@ -92,6 +92,7 @@ A few things the skill leans on hard:
 - **Verify the negative.** "The parent doesn't use it" is a claim until you grep the parent at the head SHA and paste the empty result. Barrel re-exports and aliased imports are where unverified negatives go to die.
 - **Read the surroundings, not just the diff.** A new file's home depends on who imports it, not what it looks like.
 - **Signal over volume.** Three fully-evidenced findings beat three strong plus seven speculative. The marginal ones train the reader to skim and make re-runs diverge, so they get cut or demoted to a one-line aside.
+- **Design smells need diff-visible evidence.** Rigidity, fragility, immobility, and viscosity are system-level symptoms, which makes them easy to speculate with. Each gets a hard gate: rigidity needs the actual list of edit sites one intent forced, fragility needs a named victim consumer, immobility needs the specific entanglement imports, viscosity needs the existing clean mechanism cited at `file:line`. "This could become rigid someday" is not a finding.
 - **Name what's right, not just what's wrong.** A review that only flags problems pushes the codebase toward over-promotion. The "exceptions / non-findings" section is required.
 - **Concrete, colleague-to-colleague tone.** Name the smell, show the fix, link to existing patterns in the codebase. Don't lecture about principles.
 

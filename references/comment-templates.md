@@ -111,3 +111,42 @@ Use as a standalone PR comment (not inline) when the test-coverage checkbox is u
 > - `<consumer with multiple modes>` — one test per branch
 >
 > The `<feature being refactored>` is meaningful enough that I'd rather not land it without coverage, especially since `<related domain logic>` is getting reshaped at the same time.
+
+## Template 8 — Rigidity: new ladder on a tag that already has ladders
+
+Use when the diff adds another switch/if-else chain on a type tag that's already switched on elsewhere, or when one logical change forced edits across several modules.
+
+> Adding `<new variant>` makes this the `<N>`th place that switches on `<tag>` — `<file:line>`, `<file:line>`, and `<file:line>` all carry the same ladder, and this PR itself had to touch `<N>` files for what's conceptually one change ("`<the intent, in the author's words>`"). The next variant repeats the whole tour.
+>
+> Could we fold these into a single lookup so the next variant is one new entry?
+>
+> ```ts
+> const <handlers>: Record<<Tag>, <Handler>> = {
+>   <variantA>: <handlerA>,
+>   <variantB>: <handlerB>,
+> };
+> ```
+>
+> `<existing example in codebase>` already does this for `<other tag>` — same shape, so there's a house pattern to match.
+
+## Template 9 — Fragility: shared surface changed without checking consumers
+
+Use when the diff changes a widely-imported default, constant, shared type, or util's behavior, and you found a specific consumer that relies on the old behavior.
+
+> This changes `<shared thing>`'s `<default/return shape/format>` from `<old>` to `<new>`. `<shared thing>` has `<N>` consumers, and at least `<victim file:line>` depends on the old behavior — `<one line on what breaks there>`.
+>
+> Could we scope the change instead of editing the shared default? E.g. a new option that defaults to the current behavior, with `<this call site>` opting in:
+>
+> ```ts
+> <helper>(input, { <newOption>: true })
+> ```
+>
+> That keeps the other `<N-1>` consumers exactly as they were.
+
+## Template 10 — Viscosity: data smuggled into a catch-all field
+
+Use when new data lands in a generic field (`metadata`, `extras`, a JSON blob) instead of a real field, and the proper pattern exists elsewhere in the codebase.
+
+> `<new data>` is going into `<catch-all field>` as a stringly-typed blob. I get why — the proper route (`<migration + entity + DTO + mapper, or repo equivalent>`) is more steps — but everything that lands in `<field>` is invisible to the type system, unqueryable, and unvalidated, and it never comes back out. `<clean sibling file:line>` added `<real field>` the proper way and is the pattern to copy.
+>
+> Could we give this a real field before merge? Happy to pair on the `<migration/boilerplate step>` if that's the blocker.
